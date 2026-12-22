@@ -46,7 +46,10 @@ def load_data():
 @st.cache_resource
 def load_models():
     cluster_pkg = joblib.load("pm25_model.pkl")
-    predict_pkg = joblib.load("pm25_predict_model.pkl")
+    try:
+        predict_pkg = joblib.load("pm25_predict_model.pkl")
+    except FileNotFoundError:
+        predict_pkg = None
     return cluster_pkg, predict_pkg
 
 df = load_data()
@@ -103,69 +106,41 @@ st.divider()
 st.header("2. 未來／特定月份 PM2.5 數值預測")
 st.write("選擇你想查詢的**縣市、測站、年份與月份**，AI 會幫你預測平均濃度並給予生活建議：")
 
-county_map = predict_pkg["county_map"]
-site_map = predict_pkg["site_map"]
-inv_county = {v: k for k, v in county_map.items()}
-inv_site = {v: k for k, v in site_map.items()}
+if predict_pkg is None:
+    st.info("目前雲端版尚未附上大型預測模型檔（pm25_predict_model.pkl），先顯示大數據總覽與既有分析。")
+else:
+    county_map = predict_pkg["county_map"]
+    site_map = predict_pkg["site_map"]
+    inv_county = {v: k for k, v in county_map.items()}
+    inv_site = {v: k for k, v in site_map.items()}
 
-# 只保留中文縣市名稱（過濾掉 Changhua County 這種英文舊資料）
-zh_counties = sorted([c for c in county_map.values() if any("\u4e00" <= ch <= "\u9fff" for ch in str(c))])
+    # 只保留中文縣市名稱（過濾掉 Changhua County 這種英文舊資料）
+    zh_counties = sorted([c for c in county_map.values() if any("\u4e00" <= ch <= "\u9fff" for ch in str(c))])
 
-col_a, col_c, col_d = st.columns(3)
-sel_county = col_a.selectbox("選擇縣市", zh_counties)
-sel_year = col_c.selectbox("選擇年份", [2025, 2026, 2027, 2028, 2029, 2030], index=2)
-sel_month = col_d.selectbox("選擇月份", list(range(1, 13)), index=0)
+    col_a, col_c, col_d = st.columns(3)
+    sel_county = col_a.selectbox("選擇縣市", zh_counties)
+    sel_year = col_c.selectbox("選擇年份", [2025, 2026, 2027, 2028, 2029, 2030], index=2)
+    sel_month = col_d.selectbox("選擇月份", list(range(1, 13)), index=0)
 
-if st.button("🔮 開始預測", type="primary"):
-    # 找出該縣市底下的所有測站，逐一預測後取縣市平均
-    sites_in_county = [
-        s for s in df[df["county"] == sel_county]["site"].unique()
-        if s in inv_site
-    ]
-    X_input = pd.DataFrame([{
-        "county_code": inv_county[sel_county],
-        "site_code": inv_site[s],
-        "年份": sel_year,
-        "月份": sel_month
-    } for s in sites_in_county])
-    pred_val = predict_pkg["model"].predict(X_input).mean()
-    level, advice = get_air_quality(pred_val)
-    mae = predict_pkg["mae"]
+    if st.button("🔮 開始預測", type="primary"):
+        # 找出該縣市底下的所有測站，逐一預測後取縣市平均
+        sites_in_county = [
+            s for s in df[df["county"] == sel_county]["site"].unique()
+            if s in inv_site
+        ]
+        X_input = pd.DataFrame([{
+            "county_code": inv_county[sel_county],
+            "site_code": inv_site[s],
+            "年份": sel_year,
+            "月份": sel_month
+        } for s in sites_in_county])
+        pred_val = predict_pkg["model"].predict(X_input).mean()
+        level, advice = get_air_quality(pred_val)
+        mae = predict_pkg["mae"]
 
-    r1, r2 = st.columns(2)
-    r1.metric(f"{sel_year} 年 {sel_month} 月預測平均 PM2.5", f"{pred_val:.1f} μg/m³", f"誤差範圍 ±{mae:.1f}")
-    r2.subheader(f"空氣品質等級：{level}")
-    st.success(f"**建議**：{advice}")
+        r1, r2 = st.columns(2)
+        r1.metric(f"{sel_year} 年 {sel_month} 月預測平均 PM2.5", f"{pred_val:.1f} μg/m³", f"誤差範圍 ±{mae:.1f}")
+        r2.subheader(f"空氣品質等級：{level}")
+        st.success(f"**建議**：{advice}")
 
 st.divider()
-
-# ── 區塊三：空氣體質自測機（原本的 K-Means 分群模型） ──
-st.header("3. 空氣體質自測機（K-Means 分群）")
-st.write("拉動四季數值滑桿，判斷這組數據屬於哪一種污染型態：")
-
-s1, s2, s3, s4 = st.columns(4)
-v_spring = s1.slider("春季 PM2.5", 0.0, 60.0, 18.0)
-v_summer = s2.slider("夏季 PM2.5", 0.0, 60.0, 10.0)
-v_autumn = s3.slider("秋季 PM2.5", 0.0, 60.0, 20.0)
-v_winter = s4.slider("冬季 PM2.5", 0.0, 60.0, 26.0)
-
-if st.button("🩺 檢測空氣體質"):
-    scaler = cluster_pkg["scaler"]
-    k_model = cluster_pkg["model"]
-    features = cluster_pkg["features"]
-    user_df = pd.DataFrame([[v_spring, v_summer, v_autumn, v_winter]], columns=features)
-    cluster_id = int(k_model.predict(scaler.transform(user_df))[0])
-
-    # 依各群中心平均值高低自動排序（由低到高對應 綠/黃/紅 燈）
-    centers = scaler.inverse_transform(k_model.cluster_centers_)
-    center_means = centers.mean(axis=1)
-    rank = int(sorted(range(len(center_means)), key=lambda i: center_means[i]).index(cluster_id))
-
-    labels = [
-        ("🟢 清新低污染型", "全年空氣品質普遍良好，是相對乾淨的區域型態。"),
-        ("🟡 季節變化普通型", "春夏空氣不錯，但進入秋冬時濃度會明顯上升。"),
-        ("🔴 高污染警戒型", "長期 PM2.5 濃度偏高，秋冬尤其需要做好防護。")
-    ]
-    title, desc = labels[rank]
-    st.subheader(f"檢測結果：{title}")
-    st.write(desc)
