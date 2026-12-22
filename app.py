@@ -152,3 +152,32 @@ else:
         st.success(f"**建議**：{advice}")
 
 st.divider()
+# ── 區塊三：空氣體質自測機（原本的 K-Means 分群模型） ──
+st.header("3. 空氣體質自測機（K-Means 分群）")
+st.write("拉動四季數值滑桿，判斷這組數據屬於哪一種污染型態：")
+
+s1, s2, s3, s4 = st.columns(4)
+v_spring = s1.slider("春季 PM2.5", 0.0, 60.0, 18.0)
+v_summer = s2.slider("夏季 PM2.5", 0.0, 60.0, 10.0)
+v_autumn = s3.slider("秋季 PM2.5", 0.0, 60.0, 20.0)
+v_winter = s4.slider("冬季 PM2.5", 0.0, 60.0, 26.0)
+
+if st.button("🩺 檢測空氣體質"):
+    scaler = cluster_pkg["scaler"]
+    k_model = cluster_pkg["model"]
+    features = cluster_pkg["features"]
+    user_df = pd.DataFrame([[v_spring, v_summer, v_autumn, v_winter]], columns=features)
+    cluster_id = int(k_model.predict(scaler.transform(user_df))[0])
+
+    centers = scaler.inverse_transform(k_model.cluster_centers_)
+    center_means = centers.mean(axis=1)
+    rank = int(sorted(range(len(center_means)), key=lambda i: center_means[i]).index(cluster_id))
+
+    labels = [
+        ("🟢 清新低污染型", "全年空氣品質普遍良好，是相對乾淨的區域型態。"),
+        ("🟡 季節變化普通型", "春夏空氣不錯，但進入秋冬時濃度會明顯上升。"),
+        ("🔴 高污染警戒型", "長期 PM2.5 濃度偏高，秋冬尤其需要做好防護。")
+    ]
+    title, desc = labels[rank]
+    st.subheader(f"檢測結果：{title}")
+    st.write(desc)
